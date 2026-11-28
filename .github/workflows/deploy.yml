@@ -32,6 +32,7 @@ jobs:
           username: ubuntu
           key: ${{ secrets.EC2_SSH_KEY }}
           script: |
+            cd tecnosoluciones-global
             sudo docker stop tecnosoluciones-app || true
             sudo docker rm tecnosoluciones-app || true
             git pull origin main || true
