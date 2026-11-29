@@ -1,0 +1,21 @@
+﻿Sucursal,Producto,SKU,Existencias
+Centro,Teclado USB,TEC-001,8
+Centro,Mouse óptico,TEC-002,12
+Centro,Audífonos,TEC-003,6
+Centro,Base para laptop,TEC-004,0
+Norte,Teclado USB,TEC-001,4
+Norte,Mouse óptico,TEC-002,7
+Norte,Audífonos,TEC-003,3
+Norte,Base para laptop,TEC-004,3
+Oriente,Teclado USB,TEC-001,5
+Oriente,Mouse óptico,TEC-002,4
+Oriente,Audífonos,TEC-003,2
+Oriente,Base para laptop,TEC-004,0
+Poniente,Teclado USB,TEC-001,3
+Poniente,Mouse óptico,TEC-002,6
+Poniente,Audífonos,TEC-003,4
+Poniente,Base para laptop,TEC-004,0
+Sur,Teclado USB,TEC-001,6
+Sur,Mouse óptico,TEC-002,8
+Sur,Audífonos,TEC-003,5
+Sur,Base para laptop,TEC-004,0
