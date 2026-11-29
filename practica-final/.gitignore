@@ -1,0 +1,8 @@
+.env
+*.pem
+*.sqlite
+__pycache__/
+.venv/
+datos/
+*.tar.gz
+*.zip
