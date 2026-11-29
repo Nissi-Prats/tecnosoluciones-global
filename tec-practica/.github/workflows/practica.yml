@@ -1,0 +1,35 @@
+name: Validar tienda TecnoSoluciones
+on: [push, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  validar:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Instalar dependencias de la tienda
+        run: python -m pip install -r requirements.txt
+      - name: Probar reglas de compra y navegación con base temporal
+        run: python -m unittest discover -s tests -v
+      - name: Revisar código de la aplicación
+        run: |
+          python -m pip install bandit
+          bandit -r app -ll
+      - name: Construir contenedor
+        run: docker build -t tec-practica .
+      - name: Desplegar en el entorno temporal de integración
+        run: |
+          docker volume create tec-ci
+          docker run --rm -v tec-ci:/datos -e TEC_SQLITE=/datos/tienda.sqlite -w /tienda/app tec-practica python -c 'import negocio, secrets; negocio.inicializar(secrets.token_urlsafe(32))'
+          export SESION_CLAVE=$(python -c 'import secrets; print(secrets.token_hex(32))')
+          docker run -d --name tec-ci-web -v tec-ci:/datos -e TEC_SQLITE=/datos/tienda.sqlite -e SESION_CLAVE -p 127.0.0.1:5050:5000 tec-practica
+          curl --fail --silent --show-error --retry 8 --retry-connrefused --retry-delay 1 http://127.0.0.1:5050/health
+          curl --fail --silent --show-error --output /dev/null http://127.0.0.1:5050/login
+      - name: Retirar entorno temporal
+        if: always()
+        run: |
+          docker rm -f tec-ci-web || true
+          docker volume rm tec-ci || true

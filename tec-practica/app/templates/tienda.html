@@ -1,0 +1,38 @@
+<!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TecnoSoluciones Global · Tienda</title><link rel="stylesheet" href="{{ url_for('static',filename='tienda.css') }}"></head><body>
+<header><div class="marca">TecnoSoluciones <strong>Global</strong></div><nav>
+{% if session.uid %}<a href="{{ url_for('catalogo') }}">Catálogo</a><a href="{{ url_for('pedidos') }}">Mis pedidos</a>
+{% if session.rol=='admin' %}<a href="{{ url_for('administrar') }}">Administrar</a><a href="{{ url_for('tablero') }}">Tablero</a>{% endif %}
+<form method="post" action="{{ url_for('salir') }}"><input type="hidden" name="csrf" value="{{ session.csrf }}"><button class="salir">Salir</button></form>
+{% endif %}</nav></header><main>
+{% macro csrf() %}<input type="hidden" name="csrf" value="{{ session.csrf }}">{% endmacro %}
+{% macro sucursales(tiendas,elegida='') %}{% for s in tiendas %}<option value="{{ s.id }}" {% if s.id==elegida %}selected{% endif %}>{{ s.nombre }}</option>{% endfor %}{% endmacro %}
+{% for m in get_flashed_messages() %}<p class="aviso" role="status">{{ m }}</p>{% endfor %}
+{% if error %}<p class="problema" role="alert">{{ error }}</p>{% endif %}
+{% if vista in ['login','registro'] %}<section class="formpanel"><h1>{{ 'Crear cuenta' if vista=='registro' else 'Iniciar sesión' }}</h1>
+<form method="post">{{ csrf() }}{% if vista=='registro' %}<label>Nombre<input required name="nombre" maxlength="80" autocomplete="name"></label>{% endif %}
+<label>Correo<input type="email" name="correo" required maxlength="160" autocomplete="email"></label>
+<label>Contraseña<input type="password" name="clave" required maxlength="128" {% if vista=='registro' %}minlength="10" autocomplete="new-password"{% else %}autocomplete="current-password"{% endif %}></label>
+{% if vista=='registro' %}<small>Mínimo 10 caracteres.</small>{% endif %}<button>{{ 'Registrar cuenta' if vista=='registro' else 'Entrar' }}</button></form>
+<a href="{{ url_for('login' if vista=='registro' else 'registro') }}">{{ 'Ya tengo cuenta' if vista=='registro' else 'Crear cuenta de cliente' }}</a></section>
+{% elif vista=='catalogo' %}<div class="intro"><h1>Catálogo</h1><form method="get" class="linea"><label>Sucursal<select name="sucursal">{{ sucursales(tiendas,elegida) }}</select></label><button>Ver inventario</button></form></div>
+<div class="productos">{% for p in productos %}<article class="producto"><img src="{{ p.url }}" alt="Ficha de {{ p.nombre }}"><div><small>{{ p.sku }}</small><h2>{{ p.nombre }}</h2>
+<p><b>{{ p.precio_centavos|dinero }} MXN</b></p><p>Existencias: <strong>{{ p.existencias }}</strong></p>
+<form method="post" class="linea" action="{{ url_for('procesar_pedido') }}">{{ csrf() }}<input type="hidden" name="folio" value="{{ p.folio }}"><input type="hidden" name="sucursal" value="{{ elegida }}">
+<input type="hidden" name="sku" value="{{ p.sku }}"><label>Cantidad<input name="cantidad" type="number" min="1" max="1000" value="1" required></label>
+<button {% if not p.existencias %}disabled{% endif %}>Confirmar pedido</button></form></div></article>{% endfor %}</div>
+{% elif vista=='pedidos' %}<h1>Mis pedidos</h1>{% if ventas %}<div class="tabla"><table><thead><tr><th>Folio</th><th>Sucursal</th><th>Producto</th><th>Unidades</th><th>Total MXN</th></tr></thead><tbody>
+{% for v in ventas %}<tr><td><code>{{ v.folio }}</code></td><td>{{ v.sucursal }}</td><td>{{ v.producto }}</td><td>{{ v.cantidad }}</td><td>{{ v.total_centavos|dinero }}</td></tr>{% endfor %}</tbody></table></div>{% else %}<p>Aún no tienes pedidos.</p>{% endif %}<p><a href="{{ url_for('catalogo') }}">Volver al catálogo</a></p>
+{% elif vista=='admin' %}<h1>Administrar catálogo</h1><div class="dos"><section><h2>Ajustar inventario</h2><form method="post">{{ csrf() }}<input type="hidden" name="accion" value="stock">
+<label>Sucursal<select name="sucursal">{{ sucursales(tiendas) }}</select></label><label>Producto<select name="sku">{% for p in productos %}<option value="{{ p.sku }}">{{ p.nombre }}</option>{% endfor %}</select></label>
+<label>Existencias finales<input type="number" name="existencias" required min="0" max="1000000"></label><button>Guardar existencias</button></form></section>
+<section><h2>Alta o edición de producto</h2><form method="post">{{ csrf() }}<input type="hidden" name="accion" value="producto">
+<label>SKU<input name="sku" maxlength="24" required placeholder="TEC-004"></label><label>Nombre<input name="nombre" maxlength="90" required></label>
+<label>Precio MXN<input name="precio" type="number" min=".01" max="20000" step=".01" required></label><label>Archivo de imagen<input name="imagen" value="teclado.png" required></label><button>Guardar producto</button></form></section></div>
+{% elif vista=='tablero' %}<h1>Ventas e inventario</h1><div class="resumen"><section><small>Total vendido</small><h2>{{ total|dinero }} MXN</h2></section><section><small>Pedidos</small><h2>{{ ventas|length }}</h2></section></div>
+<div class="dos"><section><h2>Unidades por sucursal</h2>{% for nombre,valor in por_sucursal.items() %}<div class="barra"><span>{{ nombre }}</span><meter min="0" max="{{ maximo }}" value="{{ valor }}"></meter><b>{{ valor }}</b></div>{% endfor %}</section>
+<section><h2>Ventas por producto</h2>{% for nombre,valor in por_producto.items() %}<p>{{ nombre }} <b>{{ valor|dinero }} MXN</b></p>{% else %}<p>Aún no hay ventas.</p>{% endfor %}</section></div>
+<p class="descargas"><a href="{{ url_for('exportar',tipo='ventas') }}">Descargar ventas.csv</a> <a href="{{ url_for('exportar',tipo='inventario') }}">Descargar inventario.csv</a></p>
+<div class="tabla"><table><thead><tr><th>Sucursal</th><th>Producto</th><th>Existencias</th></tr></thead><tbody>{% for f in inventario %}<tr><td>{{ f.sucursal }}</td><td>{{ f.producto }}</td><td>{{ f.existencias }}</td></tr>{% endfor %}</tbody></table></div>
+{% else %}<a href="{{ url_for('catalogo') }}">Volver al catálogo</a>{% endif %}
+</main><footer>TecnoSoluciones Global · {{ 'AWS · RDS MySQL' if modo=='AWS' else 'Práctica local · SQLite y cálculo local' }}</footer></body></html>

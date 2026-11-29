@@ -1,0 +1,251 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: Laboratorio personal TecnoSoluciones con EC2, MySQL privado, S3, Lambda y alarma.
+Parameters:
+  Llave:
+    Type: AWS::EC2::KeyPair::KeyName
+  IpPermitida:
+    Type: String
+  Correo:
+    Type: String
+  ClaveDB:
+    Type: String
+    NoEcho: true
+    MinLength: 16
+    MaxLength: 50
+    AllowedPattern: '[A-Za-z0-9]{16,50}'
+  ClaseDB:
+    Type: String
+    Default: db.t4g.micro
+    AllowedValues: [db.t4g.micro, db.t3.micro]
+  VersionDB:
+    Type: String
+  ImagenEC2:
+    Type: 'AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>'
+    Default: /aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64
+Resources:
+  Red:
+    Type: AWS::EC2::VPC
+    Properties:
+      CidrBlock: 10.82.0.0/16
+      EnableDnsSupport: true
+      EnableDnsHostnames: true
+      Tags: [{Key: Name, Value: tec-vpc}]
+  Internet:
+    Type: AWS::EC2::InternetGateway
+  AsociarInternet:
+    Type: AWS::EC2::VPCGatewayAttachment
+    Properties: {VpcId: !Ref Red, InternetGatewayId: !Ref Internet}
+  PublicaA:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref Red
+      AvailabilityZone: !Select [0, !GetAZs '']
+      CidrBlock: 10.82.1.0/24
+      Tags: [{Key: Name, Value: tec-publica-a}]
+  PublicaB:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref Red
+      AvailabilityZone: !Select [1, !GetAZs '']
+      CidrBlock: 10.82.2.0/24
+      Tags: [{Key: Name, Value: tec-publica-b}]
+  PrivadaA:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref Red
+      AvailabilityZone: !Select [0, !GetAZs '']
+      CidrBlock: 10.82.11.0/24
+      Tags: [{Key: Name, Value: tec-privada-a}]
+  PrivadaB:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref Red
+      AvailabilityZone: !Select [1, !GetAZs '']
+      CidrBlock: 10.82.12.0/24
+      Tags: [{Key: Name, Value: tec-privada-b}]
+  Rutas:
+    Type: AWS::EC2::RouteTable
+    Properties: {VpcId: !Ref Red}
+  RutaInternet:
+    Type: AWS::EC2::Route
+    DependsOn: AsociarInternet
+    Properties: {RouteTableId: !Ref Rutas, DestinationCidrBlock: 0.0.0.0/0, GatewayId: !Ref Internet}
+  AsociarA:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties: {SubnetId: !Ref PublicaA, RouteTableId: !Ref Rutas}
+  AsociarB:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties: {SubnetId: !Ref PublicaB, RouteTableId: !Ref Rutas}
+  SgWeb:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: SSH desde la IP del alumno
+      VpcId: !Ref Red
+      SecurityGroupIngress:
+        - {IpProtocol: tcp, FromPort: 22, ToPort: 22, CidrIp: !Ref IpPermitida}
+  SgBD:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: MySQL desde el servidor de la tienda
+      VpcId: !Ref Red
+      SecurityGroupIngress:
+        - {IpProtocol: tcp, FromPort: 3306, ToPort: 3306, SourceSecurityGroupId: !Ref SgWeb}
+  SubredesBD:
+    Type: AWS::RDS::DBSubnetGroup
+    Properties:
+      DBSubnetGroupDescription: Dos subredes privadas para MySQL
+      SubnetIds: [!Ref PrivadaA, !Ref PrivadaB]
+  Base:
+    Type: AWS::RDS::DBInstance
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Snapshot
+    Properties:
+      DBInstanceIdentifier: !Sub '${AWS::StackName}-db'
+      DBName: tecnosoluciones
+      Engine: mysql
+      EngineVersion: !Ref VersionDB
+      DBInstanceClass: !Ref ClaseDB
+      MasterUsername: tecadmin
+      MasterUserPassword: !Ref ClaveDB
+      AllocatedStorage: '20'
+      StorageType: gp3
+      StorageEncrypted: true
+      PubliclyAccessible: false
+      MultiAZ: false
+      BackupRetentionPeriod: 1
+      DBSubnetGroupName: !Ref SubredesBD
+      VPCSecurityGroups: [!Ref SgBD]
+  Archivos:
+    Type: AWS::S3::Bucket
+    Properties:
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault: {SSEAlgorithm: AES256}
+  RolLambda:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - {Effect: Allow, Principal: {Service: lambda.amazonaws.com}, Action: 'sts:AssumeRole'}
+      ManagedPolicyArns: [!Sub 'arn:${AWS::Partition}:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole']
+  LogsLambda:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub '/aws/lambda/${AWS::StackName}-pedido'
+      RetentionInDays: 3
+  Importe:
+    Type: AWS::Lambda::Function
+    DependsOn: LogsLambda
+    Properties:
+      FunctionName: !Sub '${AWS::StackName}-pedido'
+      Runtime: python3.12
+      Handler: index.handler
+      Role: !GetAtt RolLambda.Arn
+      MemorySize: 128
+      Timeout: 5
+      Code:
+        ZipFile: |
+          """Operación utilizada por AWS Lambda y por la práctica local."""
+          def handler(event, context):
+              cantidad = event.get("cantidad")
+              precio = event.get("precio_centavos")
+              if type(cantidad) is not int or not 1 <= cantidad <= 1000:
+                  raise ValueError("La cantidad debe ser un entero entre 1 y 1000.")
+              if type(precio) is not int or not 1 <= precio <= 2_000_000:
+                  raise ValueError("Precio unitario fuera del rango permitido.")
+              return {"total_centavos": precio * cantidad}
+  RolWeb:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - {Effect: Allow, Principal: {Service: ec2.amazonaws.com}, Action: 'sts:AssumeRole'}
+      Policies:
+        - PolicyName: ImagenesYCodigo
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: 's3:GetObject'
+                Resource: [!Sub '${Archivos.Arn}/productos/*', !Sub '${Archivos.Arn}/instalar/*']
+              - {Effect: Allow, Action: 'lambda:InvokeFunction', Resource: !GetAtt Importe.Arn}
+  Perfil:
+    Type: AWS::IAM::InstanceProfile
+    Properties: {Roles: [!Ref RolWeb]}
+  PlantillaEC2:
+    Type: AWS::EC2::LaunchTemplate
+    Properties:
+      LaunchTemplateData:
+        ImageId: !Ref ImagenEC2
+        InstanceType: t3.micro
+        CreditSpecification: {CpuCredits: standard}
+        KeyName: !Ref Llave
+        IamInstanceProfile: {Arn: !GetAtt Perfil.Arn}
+        MetadataOptions: {HttpEndpoint: enabled, HttpTokens: required, HttpPutResponseHopLimit: 2}
+        NetworkInterfaces:
+          - {DeviceIndex: 0, AssociatePublicIpAddress: true, SubnetId: !Ref PublicaA, Groups: [!Ref SgWeb]}
+        BlockDeviceMappings:
+          - DeviceName: /dev/xvda
+            Ebs: {VolumeSize: 8, VolumeType: gp3, Encrypted: true, DeleteOnTermination: true}
+        UserData:
+          Fn::Base64: !Sub |
+            #!/bin/bash
+            set -eu
+            install -d /etc/tec-practica
+            cat >/etc/tec-practica/infra.env <<'VALORES'
+            AWS_REGION=${AWS::Region}
+            RDS_HOST=${Base.Endpoint.Address}
+            S3_BUCKET=${Archivos}
+            LAMBDA_NAME=${Importe}
+            VALORES
+            cat >/usr/local/bin/tec-instalar <<'INSTALADOR'
+            #!/bin/bash
+            set -euo pipefail
+            source /etc/tec-practica/infra.env
+            script=$(mktemp)
+            trap 'rm -f "$script"' EXIT
+            aws s3 cp "s3://$S3_BUCKET/instalar/en-ec2.sh" "$script" --region "$AWS_REGION" --only-show-errors
+            bash "$script"
+            INSTALADOR
+            chmod 755 /usr/local/bin/tec-instalar
+  Servidor:
+    Type: AWS::EC2::Instance
+    DependsOn: [RutaInternet, AsociarA]
+    Properties:
+      LaunchTemplate: {LaunchTemplateId: !Ref PlantillaEC2, Version: !GetAtt PlantillaEC2.LatestVersionNumber}
+      Tags: [{Key: Name, Value: tec-web}]
+  Avisos:
+    Type: AWS::SNS::Topic
+  Suscripcion:
+    Type: AWS::SNS::Subscription
+    Properties: {TopicArn: !Ref Avisos, Protocol: email, Endpoint: !Ref Correo}
+  Alarma:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub '${AWS::StackName}-cpu-75'
+      Namespace: AWS/EC2
+      MetricName: CPUUtilization
+      Dimensions: [{Name: InstanceId, Value: !Ref Servidor}]
+      Statistic: Average
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 75
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: missing
+      AlarmActions: [!Ref Avisos]
+Outputs:
+  IPWeb: {Value: !GetAtt Servidor.PublicIp}
+  Instancia: {Value: !Ref Servidor}
+  Bucket: {Value: !Ref Archivos}
+  EndpointRDS: {Value: !GetAtt Base.Endpoint.Address}
+  ClaseRDS: {Value: !Ref ClaseDB}
+  VersionMySQL: {Value: !Ref VersionDB}
+  Funcion: {Value: !Ref Importe}
+  AlarmaCPU: {Value: !Ref Alarma}
